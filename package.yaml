@@ -30,11 +30,13 @@ library:
   dependencies:
   - protolude
   - bytestring
+  - case-insensitive
   - containers
   - directory
   - exceptions
   - filepath
   - hashing
+  - http-media
   - iso8601-time
   - monad-logger
   - mtl

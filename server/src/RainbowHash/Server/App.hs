@@ -12,7 +12,7 @@ module RainbowHash.Server.App
 
 import Protolude hiding (readFile)
 
-import Data.Aeson (ToJSON(..), FromJSON(..), Value(String), withText, withObject, (.:), (.=), (.:?), (.!=), object)
+import Data.Aeson (ToJSON(..), FromJSON(..), withObject, (.:), (.=), (.:?), (.!=), object)
 import Control.Monad (fail)
 import Data.Set.Ordered (OSet)
 import qualified Data.Set.Ordered as OSet
@@ -40,20 +40,11 @@ newtype App a = App { runApp :: ReaderT Config IO a }
 runAppIO :: App a -> Config -> IO a
 runAppIO = runReaderT . runApp
 
-newtype MediaType = MediaType { getRHMediaType :: RH.MediaType }
-
-instance ToJSON MediaType where
-  toJSON (MediaType rhMediaType) = String $ RH.mediaTypeToText rhMediaType
-
-instance FromJSON MediaType where
-  parseJSON = withText "MediaType" $ \t ->
-    maybe (fail $ "Could not parse media type" <> T.unpack t) (pure . MediaType) (RH.parseMediaType t)
-
 newtype Metadata = Metadata { getRHMetadata :: RH.Metadata }
 
 instance ToJSON Metadata where
   toJSON (Metadata (RH.Metadata mt fileNames uploadedAt isCompressed)) = object
-    [ "media_type" .= MediaType mt
+    [ "media_type" .= RH.mediaTypeToText mt
     , "file_names" .= fileNames
     , "uploaded_at" .= uploadedAt
     , "is_compressed" .= isCompressed
@@ -61,10 +52,11 @@ instance ToJSON Metadata where
 
 instance FromJSON Metadata where
   parseJSON = withObject "Metadata" $ \o -> do
-    Metadata <$> (RH.Metadata <$> (getRHMediaType <$> (o .: "media_type"))
-                              <*> o .: "file_names"
-                              <*> o .: "uploaded_at"
-                              <*> o .:? "is_compressed" .!= False)
+    rawType <- o .: "media_type"
+    mt <- maybe (fail $ "Could not parse media type: " <> T.unpack rawType) pure (RH.parseMediaType rawType)
+    Metadata <$> (RH.Metadata mt <$> o .: "file_names"
+                                 <*> o .: "uploaded_at"
+                                 <*> o .:? "is_compressed" .!= False)
 
 fileIdToFilePath
   :: FileId       -- ^The ID of a file.
@@ -134,8 +126,8 @@ instance FileGet App where
       Just filter' -> OSet.filter (mkFilter filter') allFileMetadata
 
       where mkFilter :: Filter -> FileMetadataOnly -> Bool
-            mkFilter (FilterByContentType desiredMediaType) (FileMetadataOnly _ (RH.Metadata (RH.MediaType mediaType' _) _ _ _)) =
-              desiredMediaType `T.isInfixOf` mediaType'
+            mkFilter (FilterByContentType desiredMediaType) file =
+              T.toLower desiredMediaType `T.isInfixOf` RH.mediaTypeName (RH.mediaType (fmoMetadata file))
 
   contentTypes = do
     allFileMetadata <- getAllFileMetadata
@@ -173,7 +165,7 @@ instance FilePut App where
     writeFileMetadata fileId' (Metadata metadata)
 
 defaultMediaType :: RH.MediaType
-defaultMediaType = RH.MediaType "application/octet-stream" "binary"
+defaultMediaType = "application/octet-stream; charset=binary"
 
 instance MediaTypeDiscover App FilePath where
   getMediaType fp = do

@@ -3,7 +3,6 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE NoImplicitPrelude #-}
 {-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE RecordWildCards #-}
 
 module RainbowHash
   ( putFile
@@ -17,8 +16,8 @@ module RainbowHash
   , FilePut(..)
   , MediaTypeDiscover(..)
   , MediaTypeName
-  , CharSet
-  , MediaType(..)
+  , MediaType
+  , mediaTypeName
   , Metadata(..)
   , FileSystemRead(..)
   , CurrentTime(..)
@@ -34,6 +33,8 @@ import qualified Codec.Compression.GZip as GZ
 import Data.Set.Ordered (OSet)
 import qualified Data.Set as Set
 import qualified Data.ByteString.Lazy as LBS
+import Data.CaseInsensitive (foldedCase)
+import Network.HTTP.Media (MediaType, mainType, subType, parseAccept, renderHeader)
 import System.FilePath (takeFileName)
 import qualified Crypto.Hash as C
 import Control.Monad.Logger (MonadLogger(..), logInfoN)
@@ -47,21 +48,17 @@ newtype FileId = FileId { getHash :: Hash }
   deriving (Eq, Ord, Show)
 type FileName = Text
 type MediaTypeName = Text
-type CharSet = Text
-data MediaType = MediaType
-  { mediaTypeName :: MediaTypeName
-  , mediaTypeCharSet :: CharSet
-  } deriving (Eq, Ord, Show, Generic)
+
+-- | The type and subtype used for filtering and compression, without parameters.
+mediaTypeName :: MediaType -> MediaTypeName
+mediaTypeName mt =
+  decodeUtf8 (foldedCase (mainType mt) <> "/" <> foldedCase (subType mt))
 
 parseMediaType :: Text -> Maybe MediaType
-parseMediaType t = case T.splitOn ";" t of
-  [ct, charSet] -> if " charset=" `T.isPrefixOf` charSet
-    then Just $ MediaType (T.strip ct) (T.drop 9 charSet)
-    else Nothing
-  _ -> Nothing
+parseMediaType = parseAccept . encodeUtf8
 
 mediaTypeToText :: MediaType -> Text
-mediaTypeToText (MediaType name' charSet) = name' <> "; charset=" <> charSet
+mediaTypeToText = decodeUtf8 . renderHeader
 
 data Metadata = Metadata
   { mediaType :: MediaType
@@ -152,11 +149,9 @@ putFile v fileName = do
       mediaType' <- getMediaType v >>= logMediaType
       time <- getCurrentTime
       let fileNames' = NES.singleton fileName
-          (bs', isCompressed) = if shouldCompress mediaType'
-            then let compressed = LBS.toStrict . GZ.compress . LBS.fromStrict $ bs
-                 in (compressed, True)
-            else (bs, False)
-          metadata = Metadata mediaType' fileNames' time isCompressed
+          compress = shouldCompress mediaType'
+          bs' = if compress then LBS.toStrict . GZ.compress . LBS.fromStrict $ bs else bs
+          metadata = Metadata mediaType' fileNames' time compress
 
       putFileInternal fileId' metadata bs'
 
@@ -167,7 +162,7 @@ putFile v fileName = do
 shouldCompress
   :: MediaType
   -> Bool
-shouldCompress MediaType {..} =
+shouldCompress mt =
   let blacklist :: Set MediaTypeName
       blacklist = Set.fromList [ "image/png"
                                , "image/apng"
@@ -186,7 +181,7 @@ shouldCompress MediaType {..} =
                                , "video/mp4"
                                , "video/mpeg"
                                ]
-  in Set.notMember mediaTypeName blacklist
+  in Set.notMember (mediaTypeName mt) blacklist
 
 -- Put the file at the given path in the store. The file's name will be stored
 -- as metadata. If you'd like to use a different file name for the metadata (if,
