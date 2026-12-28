@@ -26,7 +26,7 @@ import System.IO (hSetBuffering, BufferMode(LineBuffering))
 import Network.HTTP.Types.Method (StdMethod(HEAD))
 
 import qualified RainbowHash as RH
-import RainbowHash (FileId(..), FileGet(..), File(..), Metadata(Metadata), putFile, FileMetadataOnly(..), Filter(..), MediaType(..), MediaTypeName, mediaTypeToText)
+import RainbowHash (FileId(..), FileGet(..), File(..), Metadata(Metadata), putFile, FileMetadataOnly(..), Filter(..), MediaType, MediaTypeName, mediaTypeName, mediaTypeToText)
 import RainbowHash.Server.App (runAppIO)
 import RainbowHash.Server.Config (Config(..))
 import RainbowHash.Logger (writeLog)
@@ -159,4 +159,6 @@ fileIdToAnchor :: Text -> FileId -> H.Html
 fileIdToAnchor host fileId' = (H.a . H.toHtml) (getHash fileId') H.! href (H.textValue $ toStrict $ fileIdToUrl host fileId')
 
 contentTypeToAnchor :: MediaType -> H.Html
-contentTypeToAnchor (MediaType mt _) = (H.a . H.toHtml) mt H.! href (H.textValue $ toStrict $ mediaTypeToUrl mt)
+contentTypeToAnchor mt =
+  let typeName = mediaTypeName mt
+  in (H.a . H.toHtml) typeName H.! href (H.textValue $ toStrict $ mediaTypeToUrl typeName)
